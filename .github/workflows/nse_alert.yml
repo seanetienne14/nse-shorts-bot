@@ -1,0 +1,28 @@
+name: NSE Daily Shorts Alert
+
+on:
+  schedule:
+    # Runs Monday-Friday at 2:00 PM UTC (7:30 PM IST)
+    - cron: '0 14 * * 1-5'
+  workflow_dispatch: # Lets you click "Run" manually to test anytime
+
+jobs:
+  run-script:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install requests
+        run: pip install requests
+
+      - name: Run NSE script
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python fetch_nse.py
