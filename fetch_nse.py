@@ -22,21 +22,11 @@ def send_telegram(message: str):
         )
         print("Telegram status:", resp.status_code, resp.text)
 
-def get_nse_session():
+def fetch_nse_large_deals() -> dict:
     session = requests.Session()
     session.headers.update(HEADERS)
     session.get("https://www.nseindia.com", timeout=15)
     time.sleep(2)
-    return session
-
-def fetch_fno_symbols(session) -> set:
-    url = "https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O"
-    resp = session.get(url, timeout=15)
-    resp.raise_for_status()
-    data = resp.json().get("data", [])
-    return {item.get("symbol", "").upper() for item in data if item.get("symbol")}
-
-def fetch_nse_large_deals(session) -> dict:
     resp = session.get(
         "https://www.nseindia.com/api/snapshot-capital-market-largedeal",
         timeout=15,
@@ -50,18 +40,14 @@ def parse_qty(val) -> float:
     except (ValueError, TypeError):
         return 0.0
 
-def format_top_fno_shorts(data: dict, fno_symbols: set) -> str:
+def format_top_20_shorts(data: dict) -> str:
     short_rows = data.get("SHORT_DEALS_DATA", []) or []
-    fno_shorts = [
-        r for r in short_rows
-        if r.get("symbol", "").upper() in fno_symbols
-    ]
-    fno_shorts.sort(key=lambda r: parse_qty(r.get("qty", 0)), reverse=True)
-    top_20 = fno_shorts[:20]
+    short_rows.sort(key=lambda r: parse_qty(r.get("qty", 0)), reverse=True)
+    top_20 = short_rows[:20]
 
-    lines = ["NSE Top 20 F&O Short Selling (By Quantity)\n"]
+    lines = ["NSE Top 20 Short Selling (By Quantity)\n"]
     if not top_20:
-        lines.append("No F&O short-selling disclosures published today.")
+        lines.append("No short-selling disclosures published today.")
         return "\n".join(lines)
 
     for idx, r in enumerate(top_20, start=1):
@@ -73,10 +59,8 @@ def format_top_fno_shorts(data: dict, fno_symbols: set) -> str:
 
 def main():
     try:
-        session = get_nse_session()
-        fno_symbols = fetch_fno_symbols(session)
-        data = fetch_nse_large_deals(session)
-        msg = format_top_fno_shorts(data, fno_symbols)
+        data = fetch_nse_large_deals()
+        msg = format_top_20_shorts(data)
     except Exception as e:
         msg = f"NSE fetch failed today: {e}"
     print(msg)
