@@ -5,25 +5,11 @@ import requests
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-# Extended liquid F&O watchlist (Banking, NBFCs & Nifty 50 heavyweights)
-WATCHLIST = {
-    # Core Private & PSU Banks
-    "HDFCBANK", "ICICIBANK", "KOTAKBANK", "AXISBANK", "INDUSINDBK",
-    "FEDERALBNK", "IDFCFIRSTB", "AUBANK", "BANDHANBNK", "RBLBANK",
-    "SBIN", "PNB", "BANKBARODA", "CANBK", "UNIONBANK", "INDIANB",
-    # NBFCs, Insurers & Capital Markets
-    "BAJFINANCE", "BAJAJFINSV", "SHRIRAMFIN", "CHOLAFIN", "MUTHOOTFIN",
-    "RECLTD", "PFC", "LICHSGFIN", "LTF", "JIOFIN",
-    "HDFCLIFE", "SBILIFE", "ICICIGI", "ICICIPRULI", "BSE", "MCX", "CDSL",
-    # IT, Energy & Conglomerates
-    "TCS", "INFY", "HCLTECH", "WIPRO", "TECHM", "LTIM",
-    "RELIANCE", "ONGC", "NTPC", "POWERGRID", "COALINDIA", "ADANIENT", "ADANIPORTS",
-    # Auto, Metals & Industrials
-    "TATAMOTORS", "M&M", "MARUTI", "BAJAJ-AUTO", "EICHERMOT", "HEROMOTOCO",
-    "LT", "TATASTEEL", "JSWSTEEL", "HINDALCO", "ULTRACEMCO", "GRASIM", "BEL", "HAL",
-    # FMCG, Telecom & Pharma
-    "BHARTIARTL", "ITC", "HINDUNILVR", "TITAN", "ASIANPAINT",
-    "SUNPHARMA", "CIPLA", "DRREDDY", "APOLLOHOSP", "DIVISLAB", "TRENT",
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.nseindia.com/market-data/large-deals",
 }
 
 def send_telegram(message: str):
@@ -36,18 +22,25 @@ def send_telegram(message: str):
         )
         print("Telegram status:", resp.status_code, resp.text)
 
-def fetch_nse_large_deals():
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Referer": "https://www.nseindia.com/market-data/large-deals",
-    }
+def get_nse_session():
     session = requests.Session()
-    session.headers.update(headers)
+    session.headers.update(HEADERS)
     session.get("https://www.nseindia.com", timeout=15)
     time.sleep(2)
-    resp = session.get("https://www.nseindia.com/api/snapshot-capital-market-largedeal", timeout=15)
+    return session
+
+def fetch_fno_symbols(session) -> set:
+    url = "https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O"
+    resp = session.get(url, timeout=15)
+    resp.raise_for_status()
+    data = resp.json().get("data", [])
+    return {item.get("symbol", "").upper() for item in data if item.get("symbol")}
+
+def fetch_nse_large_deals(session) -> dict:
+    resp = session.get(
+        "https://www.nseindia.com/api/snapshot-capital-market-largedeal",
+        timeout=15,
+    )
     resp.raise_for_status()
     return resp.json()
 
@@ -57,61 +50,33 @@ def parse_qty(val) -> float:
     except (ValueError, TypeError):
         return 0.0
 
-def format_deals(data: dict) -> str:
-    lines = ["NSE Top 20 Biggest Shorts & Watchlist Deals\n"]
-    found_any = False
-
-    # 1. Short Selling — sorted biggest quantity first, capped at Top 20
+def format_top_fno_shorts(data: dict, fno_symbols: set) -> str:
     short_rows = data.get("SHORT_DEALS_DATA", []) or []
-    short_matches = [r for r in short_rows if r.get("symbol", "").upper() in WATCHLIST]
-    short_matches.sort(key=lambda r: parse_qty(r.get("qty", 0)), reverse=True)
-    top_shorts = short_matches[:20]
+    fno_shorts = [
+        r for r in short_rows
+        if r.get("symbol", "").upper() in fno_symbols
+    ]
+    fno_shorts.sort(key=lambda r: parse_qty(r.get("qty", 0)), reverse=True)
+    top_20 = fno_shorts[:20]
 
-    if top_shorts:
-        found_any = True
-        lines.append("TOP SHORT SELLING (By Quantity):")
-        for idx, r in enumerate(top_shorts, start=1):
-            sym = r.get("symbol", "")
-            qty = r.get("qty", "")
-            price = r.get("watp", "") or r.get("price", "")
-            client = r.get("clientName", "")
-            line = f"{idx}. {sym} | Qty: {qty}"
-            if price:
-                line += f" | Avg: ₹{price}"
-            if client:
-                line += f" ({client})"
-            lines.append(line)
-        lines.append("")
+    lines = ["NSE Top 20 F&O Short Selling (By Quantity)\n"]
+    if not top_20:
+        lines.append("No F&O short-selling disclosures published today.")
+        return "\n".join(lines)
 
-    # 2. Bulk & Block Deals for the extended watchlist
-    for key, label in [("BULK_DEALS_DATA", "BULK DEALS"), ("BLOCK_DEALS_DATA", "BLOCK DEALS")]:
-        rows = data.get(key, []) or []
-        matches = [r for r in rows if r.get("symbol", "").upper() in WATCHLIST]
-        if matches:
-            found_any = True
-            lines.append(f"{label}:")
-            for r in matches:
-                sym = r.get("symbol", "")
-                qty = r.get("qty", "")
-                price = r.get("watp", "") or r.get("price", "")
-                client = r.get("clientName", "")
-                buy_sell = r.get("buySell", "")
-                line = f"- {sym} {buy_sell} | Qty: {qty}"
-                if price:
-                    line += f" | Avg: ₹{price}"
-                if client:
-                    line += f" ({client})"
-                lines.append(line)
-            lines.append("")
+    for idx, r in enumerate(top_20, start=1):
+        sym = r.get("symbol", "")
+        qty = r.get("qty", "")
+        lines.append(f"{idx}. {sym} | Qty: {qty}")
 
-    if not found_any:
-        lines.append("No bulk, block, or short-selling disclosures for your watchlist today.")
     return "\n".join(lines)
 
 def main():
     try:
-        data = fetch_nse_large_deals()
-        msg = format_deals(data)
+        session = get_nse_session()
+        fno_symbols = fetch_fno_symbols(session)
+        data = fetch_nse_large_deals(session)
+        msg = format_top_fno_shorts(data, fno_symbols)
     except Exception as e:
         msg = f"NSE fetch failed today: {e}"
     print(msg)
